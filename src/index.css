@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  button {
+    touch-action: manipulation;
+  }
+}
+
+.font-display {
+  font-family: "Cinzel", Georgia, serif;
+}
+
+/* Moody VIP Card Lounge Room Floor & Overhead Lamp */
+.lounge-bg {
+  background:
+    radial-gradient(ellipse 75% 58% at 50% 42%, rgba(25, 92, 66, 0.24) 0%, rgba(10, 22, 17, 0.72) 55%, #050908 100%),
+    radial-gradient(circle at 50% 0%, rgba(245, 201, 105, 0.08) 0%, transparent 45%),
+    #050908;
+}
+
+/* Sculpted Walnut Wood + Stitched Espresso Leather Padded Table Rail */
+.table-outer-rail {
+  background: linear-gradient(180deg, #4b2f1d 0%, #2c1a10 38%, #1a0f09 100%);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(245, 201, 105, 0.22),
+    inset 0 2px 2px rgba(255, 224, 172, 0.2);
+}
+
+@media (min-width: 640px) {
+  .table-outer-rail {
+    box-shadow:
+      0 28px 64px rgba(0, 0, 0, 0.8),
+      0 0 0 1px rgba(245, 201, 105, 0.22),
+      inset 0 2px 2px rgba(255, 224, 172, 0.22),
+      inset 0 -6px 14px rgba(0, 0, 0, 0.7);
+  }
+}
+
+.table-leather-cushion {
+  background: linear-gradient(180deg, #271914 0%, #170e0b 52%, #241611 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(255, 220, 180, 0.1),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.8);
+}
+
+/* Sublimated Casino Speed-Cloth Felt with Overhead Spotlight Vignette */
+.felt-speedcloth {
+  background-color: #0b4a33;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 45%, rgba(45, 168, 118, 0.34) 0%, rgba(12, 74, 51, 0.12) 52%, rgba(3, 24, 16, 0.76) 100%);
+  box-shadow:
+    inset 0 8px 24px rgba(0, 0, 0, 0.62),
+    0 0 0 2px rgba(230, 184, 92, 0.32);
+  isolation: isolate;
+  contain: layout style;
+}
+
+@media (min-width: 640px) {
+  .felt-speedcloth {
+    background-image:
+      radial-gradient(ellipse 68% 58% at 50% 45%, rgba(45, 168, 118, 0.34) 0%, rgba(12, 74, 51, 0.12) 52%, rgba(3, 24, 16, 0.76) 100%),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 14px),
+      repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 14px);
+    box-shadow:
+      inset 0 12px 32px rgba(0, 0, 0, 0.68),
+      inset 0 0 60px rgba(0, 0, 0, 0.45),
+      0 0 0 2px rgba(230, 184, 92, 0.32);
+  }
+}
+
+/* Embossed Gold Brass Game Button */
+.btn-gold-game {
+  background: linear-gradient(180deg, #f8d87c 0%, #dca036 55%, #b87b1e 100%);
+  color: #1c1002;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 251, 235, 0.65),
+    0 4px 0 #70490d,
+    0 10px 24px rgba(0, 0, 0, 0.45);
+  transition: transform 120ms var(--ease-out), filter 120ms ease, box-shadow 120ms var(--ease-out);
+}
+
+.btn-gold-game:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 251, 235, 0.5),
+    0 2px 0 #70490d,
+    0 5px 12px rgba(0, 0, 0, 0.4);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-gold-game:hover:not(:disabled) {
+    filter: brightness(1.07);
+  }
+}
+
+/* Tactile Casino Chip Button */
+.chip-btn {
+  background: radial-gradient(circle at 32% 28%, #f7d982 0%, #c98c2b 72%, #8c5a12 100%);
+  color: #1c1002;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 248, 220, 0.42),
+    inset 0 0 0 4px rgba(120, 68, 8, 0.45),
+    0 4px 0 #5c3908,
+    0 8px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 130ms var(--ease-out), filter 130ms ease, opacity 130ms ease;
+}
+
+.chip-btn:active:not(:disabled) {
+  transform: translateY(2px) scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chip-btn:hover:not(:disabled) {
+    transform: translateY(-3px) scale(1.05);
+    filter: brightness(1.08);
+  }
+}
+
+/* Royal Card Back Pattern (for AI seats) */
+.card-back-mini {
+  background:
+    repeating-linear-gradient(45deg, rgba(245, 201, 105, 0.25) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(245, 201, 105, 0.25) 0 1px, transparent 1px 4px),
+    linear-gradient(145deg, #7f1d2d 0%, #450a14 100%);
+  border: 1px solid rgba(253, 230, 138, 0.72);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+/* Cardstock Paper & Luxury Joker */
+.card-paper {
+  background: radial-gradient(circle at 28% 18%, #ffffff 0%, #fbf8f1 66%, #f0eadc 100%);
+}
+
+.joker-face {
+  background: radial-gradient(circle at 50% 34%, #3e176e 0%, #1d0c38 58%, #0f071c 100%);
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.38), 0 10px 26px rgba(0, 0, 0, 0.52);
+}
+
+/* Active Turn Halo Pulse — 100% GPU-composited (opacity + transform only, ZERO box-shadow repaints!) */
+@keyframes turnRingPulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50%      { transform: scale(1.13); opacity: 0.35; }
+}
+
+.turn-halo {
+  box-shadow: 0 0 0 2px rgba(245, 201, 105, 0.92), 0 0 14px rgba(245, 201, 105, 0.45);
+}
+
+.turn-halo::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 2px solid rgba(253, 224, 71, 0.8);
+  pointer-events: none;
+}
+
+@media (min-width: 640px) {
+  .turn-halo::after {
+    animation: turnRingPulse 1.8s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+}
+
+/* Directional Seat-to-Felt Card Flight (GPU transform + opacity only) */
+@keyframes flyFrom0 {
+  from { opacity: 0; transform: translate3d(0, 56px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(-1.5deg) scale(1); }
+}
+@keyframes flyFrom1 {
+  from { opacity: 0; transform: translate3d(72px, 34px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(2.2deg) scale(1); }
+}
+@keyframes flyFrom2 {
+  from { opacity: 0; transform: translate3d(72px, -34px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(-2deg) scale(1); }
+}
+@keyframes flyFrom3 {
+  from { opacity: 0; transform: translate3d(0, -56px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1); }
+}
+@keyframes flyFrom4 {
+  from { opacity: 0; transform: translate3d(-72px, -34px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(2deg) scale(1); }
+}
+@keyframes flyFrom5 {
+  from { opacity: 0; transform: translate3d(-72px, 34px, 0) scale(0.92); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotate(-2.2deg) scale(1); }
+}
+
+.fly-0 { animation: flyFrom0 230ms var(--ease-out) both; }
+.fly-1 { animation: flyFrom1 230ms var(--ease-out) both; }
+.fly-2 { animation: flyFrom2 230ms var(--ease-out) both; }
+.fly-3 { animation: flyFrom3 230ms var(--ease-out) both; }
+.fly-4 { animation: flyFrom4 230ms var(--ease-out) both; }
+.fly-5 { animation: flyFrom5 230ms var(--ease-out) both; }
+
+/* Trick-Winner 2-Stage Smooth Card Sweep (single-curve GPU transform + opacity) */
+.trick-card-mover {
+  transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  opacity: 1;
+}
+
+.trick-card-mover.sweep-gather {
+  will-change: transform, opacity;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out;
+}
+
+.trick-card-mover.sweep-fly {
+  will-change: transform, opacity;
+  transition:
+    transform 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 440ms cubic-bezier(0.45, 0, 1, 1);
+}
+
+@keyframes winnerCatch {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+.winner-catch {
+  animation: winnerCatch 280ms var(--ease-out) both;
+}
+
+@keyframes trickWinPop {
+  0%   { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.75); }
+  65%  { opacity: 1; transform: translateX(-50%) translateY(-2px) scale(1.08); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+.trick-win-pop {
+  animation: trickWinPop 300ms var(--ease-out) both;
+}
+
+/* Speech Bubble Pop */
+@keyframes popBubble {
+  from { opacity: 0; transform: translateX(-50%) scale(0.9); }
+  to   { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+.animate-bubble {
+  animation: popBubble 180ms var(--ease-out) both;
+}
+
+/* Panel Entrance */
+@keyframes panelEnter {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.95); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+.animate-panel {
+  animation: panelEnter 210ms var(--ease-out) both;
+}
+
+/* Hand Card Interaction (GPU transform + opacity only, ZERO filter repaint!) */
+.hand-card-slot {
+  transition: transform 150ms var(--ease-out), opacity 150ms ease;
+}
+
+.hand-card-slot.is-playable:active {
+  transform: translateY(-16px) scale(0.97) !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hand-card-slot.is-playable:hover {
+    transform: translateY(-26px) rotate(0deg) scale(1.09) !important;
+    z-index: 40;
+  }
+}
+
+/* Subtle Shuffle Wobble for Penalty Deal & 7th Card Trump blind shuffle */
+@keyframes cardShuffleWobble {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(var(--r, 0deg)); }
+  25%      { transform: translate3d(-6px, -4px, 0) rotate(calc(var(--r, 0deg) - 4deg)); }
+  50%      { transform: translate3d(6px, -2px, 0) rotate(calc(var(--r, 0deg) + 4deg)); }
+  75%      { transform: translate3d(-3px, 2px, 0) rotate(calc(var(--r, 0deg) - 2deg)); }
+}
+
+.shuffle-wobble {
+  animation: cardShuffleWobble 560ms ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Subtle floating glow for Hero Joker on Title Screen */
+@keyframes heroFloat {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-6px); }
+}
+
+.hero-float {
+  animation: heroFloat 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fly-0, .fly-1, .fly-2, .fly-3, .fly-4, .fly-5,
+  .animate-bubble, .animate-panel, .trick-win-pop {
+    animation: fadeOnly 160ms ease both;
+  }
+  .trick-card-mover.sweep-gather,
+  .trick-card-mover.sweep-fly {
+    transition: opacity 220ms ease !important;
+  }
+  .turn-halo::after, .hero-float, .winner-catch, .shuffle-wobble { animation: none; }
+}
+
+@keyframes fadeOnly {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes fadeOutOnly {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
