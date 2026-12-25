@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { WifiOff } from 'lucide-react';
 import { useRoomSocket } from './lib/useRoomSocket';
 import { LandingScreen } from './components/LandingScreen';
@@ -24,26 +24,33 @@ export default function App() {
     () => normalizeAvatarId(localStorage.getItem('loris_player_avatar'))
   );
 
-  const initialQueryRoom = new URLSearchParams(window.location.search).get('room')?.toUpperCase() || '';
-  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
+  const [initialQueryRoom, setInitialQueryRoom] = useState<string>(
+    () => new URLSearchParams(window.location.search).get('room')?.toUpperCase().replace(/[^A-Z0-9]/g, '') || ''
+  );
+  const [activeRoom, setActiveRoom] = useState<{ code: string; create: boolean } | null>(null);
+  const [landingNotice, setLandingNotice] = useState<string | null>(null);
 
-  const { roomState, status, errorToast, clearError, send } = useRoomSocket({
-    roomCode: activeRoomCode,
+  const handleRejected = useCallback((reason: string) => {
+    setActiveRoom(null);
+    setLandingNotice(reason);
+  }, []);
+
+  const { roomState, status, errorToast, clearError, send, leave } = useRoomSocket({
+    roomCode: activeRoom?.code ?? null,
+    createRoom: activeRoom?.create ?? false,
     playerId,
     playerName: playerName || 'Player',
     playerAvatar,
+    onRejected: handleRejected,
   });
 
-  // Keep URL query ?room=CODE synced for easy copy/refresh
+  // Keep URL query ?room=CODE synced once inside a room (never wipe an incoming invite URL before joining!)
   useEffect(() => {
+    if (!activeRoom) return;
     const url = new URL(window.location.href);
-    if (activeRoomCode) {
-      url.searchParams.set('room', activeRoomCode);
-    } else {
-      url.searchParams.delete('room');
-    }
+    url.searchParams.set('room', activeRoom.code);
     window.history.replaceState({}, '', url.toString());
-  }, [activeRoomCode]);
+  }, [activeRoom]);
 
   const handleSaveProfile = (name: string, avatar: string) => {
     setPlayerName(name);
@@ -52,18 +59,31 @@ export default function App() {
     localStorage.setItem('loris_player_avatar', avatar);
   };
 
-  const handleLeave = () => {
-    setActiveRoomCode(null);
+  const handleEnterRoom = (code: string, mode: 'create' | 'join') => {
+    setLandingNotice(null);
+    setActiveRoom({ code, create: mode === 'create' });
   };
 
-  if (!activeRoomCode) {
+  const handleLeave = () => {
+    leave();
+    setActiveRoom(null);
+    setInitialQueryRoom('');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  if (!activeRoom) {
     return (
       <LandingScreen
         initialRoomCode={initialQueryRoom}
+        playerId={playerId}
         playerName={playerName}
         playerAvatar={playerAvatar}
+        notice={landingNotice}
+        onClearNotice={() => setLandingNotice(null)}
         onSaveProfile={handleSaveProfile}
-        onEnterRoom={(code) => setActiveRoomCode(code)}
+        onEnterRoom={handleEnterRoom}
       />
     );
   }
@@ -89,9 +109,11 @@ export default function App() {
       )}
 
       {!roomState ? (
-        <div className="min-h-dvh flex flex-col items-center justify-center gap-3 text-amber-200">
+        <div className="min-h-dvh lounge-bg flex flex-col items-center justify-center gap-3 text-amber-200">
           <div className="text-4xl animate-bounce">🃏</div>
-          <p className="text-sm font-bold">Joining Room {activeRoomCode}...</p>
+          <p className="text-sm font-bold">
+            {activeRoom.create ? `Creating Room ${activeRoom.code}...` : `Joining Room ${activeRoom.code}...`}
+          </p>
         </div>
       ) : roomState.phase === 'lobby' ? (
         <LobbyRoom state={roomState} playerId={playerId} onSend={send} onLeave={handleLeave} />

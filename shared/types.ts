@@ -142,7 +142,9 @@ export interface PublicRoomState {
 }
 
 export type ClientMessage =
-  | { type: 'join'; playerId: string; name: string; avatar: string }
+  | { type: 'join'; playerId: string; name: string; avatar: string; create?: boolean }
+  | { type: 'leave_room' }
+  | { type: 'kick_player'; seatIndex: number }
   | { type: 'switch_seat'; targetSeat: number }
   | { type: 'update_settings'; settings: Partial<GameSettings> }
   | { type: 'start_game' }

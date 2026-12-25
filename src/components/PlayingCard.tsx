@@ -1,50 +1,27 @@
-import React, { useId } from 'react';
+import React from 'react';
 import type { Card, Suit, TrumpChoice } from '../../shared/types';
 
-// Glossy 3D-shaded vector suit icons (matching classic high-clarity card games)
-export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boolean }> = ({
+// Crisp high-clarity vector suit icons — zero per-card <defs>/<linearGradient> GPU overhead on mobile
+export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boolean }> = React.memo(({
   suit,
   className = 'w-5 h-5',
   glossy = true,
 }) => {
-  const uid = useId().replace(/:/g, '');
   const isRed = suit === 'hearts' || suit === 'diamonds';
-  const gradId = `sg-${suit}-${uid}`;
-  const shineId = `sh-${suit}-${uid}`;
+  const baseFill = glossy ? (isRed ? '#d41427' : '#14171f') : 'currentColor';
+  const highlightFill = isRed ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.20)';
 
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
-      {glossy && (
-        <defs>
-          {isRed ? (
-            <linearGradient id={gradId} x1="0.15" y1="0" x2="0.85" y2="1">
-              <stop offset="0%" stopColor="#ff3b4e" />
-              <stop offset="48%" stopColor="#dc1428" />
-              <stop offset="100%" stopColor="#990a18" />
-            </linearGradient>
-          ) : (
-            <linearGradient id={gradId} x1="0.15" y1="0" x2="0.85" y2="1">
-              <stop offset="0%" stopColor="#3a3f4b" />
-              <stop offset="48%" stopColor="#14171f" />
-              <stop offset="100%" stopColor="#050608" />
-            </linearGradient>
-          )}
-          <linearGradient id={shineId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.48" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-      )}
-
       {suit === 'spades' && (
         <>
           <path
-            fill={glossy ? `url(#${gradId})` : 'currentColor'}
+            fill={baseFill}
             d="M16 2.5C12.2 7.8 4.5 13.4 4.5 19.1c0 3.5 2.7 6 6 6 2 0 3.5-.9 4.3-2.1-.1 2.2-1 4.4-3.1 5.8h8.6c-2.1-1.4-3-3.6-3.1-5.8.8 1.2 2.3 2.1 4.3 2.1 3.3 0 6-2.5 6-6C27.5 13.4 19.8 7.8 16 2.5z"
           />
           {glossy && (
             <path
-              fill={`url(#${shineId})`}
+              fill={highlightFill}
               d="M16 5.2C13.2 9.4 7.5 14 7.5 18.2c0 1.4.7 2.5 1.9 3.1 1.8-4.8 4.5-8.4 6.6-16.1z"
             />
           )}
@@ -54,7 +31,7 @@ export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boole
       {suit === 'hearts' && (
         <>
           <path
-            fill={glossy ? `url(#${gradId})` : 'currentColor'}
+            fill={baseFill}
             d="M16 29l-2-1.8C7 20.8 2.5 16.6 2.5 11.4 2.5 7.2 5.8 4 10 4c2.6 0 5 1.3 6 3.3C17 5.3 19.4 4 22 4c4.2 0 7.5 3.2 7.5 7.4 0 5.2-4.5 9.4-11.5 15.8L16 29z"
           />
           {glossy && (
@@ -64,7 +41,7 @@ export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boole
               rx="3.4"
               ry="2.2"
               transform="rotate(-28 10.2 9.8)"
-              fill={`url(#${shineId})`}
+              fill={highlightFill}
             />
           )}
         </>
@@ -73,12 +50,12 @@ export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boole
       {suit === 'diamonds' && (
         <>
           <path
-            fill={glossy ? `url(#${gradId})` : 'currentColor'}
+            fill={baseFill}
             d="M16 2.2L4.8 16 16 29.8 27.2 16 16 2.2z"
           />
           {glossy && (
             <path
-              fill={`url(#${shineId})`}
+              fill={highlightFill}
               d="M16 4.5L7.4 15.5H16V4.5z"
             />
           )}
@@ -88,17 +65,17 @@ export const SuitIcon: React.FC<{ suit: Suit; className?: string; glossy?: boole
       {suit === 'clubs' && (
         <>
           <path
-            fill={glossy ? `url(#${gradId})` : 'currentColor'}
+            fill={baseFill}
             d="M16 3.2a5.6 5.6 0 0 0-5.6 5.6c0 1.9.9 3.5 2.3 4.5-.6-.2-1.2-.3-1.9-.3a5.8 5.8 0 1 0 4.4 9.5c-.2 2.2-1 4.2-3 5.7h7.6c-2-1.5-2.8-3.5-3-5.7a5.8 5.8 0 1 0 4.4-9.5c-.7 0-1.3.1-1.9.3 1.4-1 2.3-2.6 2.3-4.5A5.6 5.6 0 0 0 16 3.2z"
           />
           {glossy && (
-            <circle cx="14.5" cy="7.5" r="2.2" fill={`url(#${shineId})`} />
+            <circle cx="14.5" cy="7.5" r="2.2" fill={highlightFill} />
           )}
         </>
       )}
     </svg>
   );
-};
+});
 
 // Classic Colorful Illustrated Royal Character Portraits (K, Q, J)
 const RoyalPortrait: React.FC<{ rank: 'K' | 'Q' | 'J'; suit: Suit; compact: boolean }> = ({
@@ -358,7 +335,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = React.memo(
 
     return (
       <div
-        className={`relative rounded-[9px] sm:rounded-[11px] bg-gradient-to-b from-white via-[#ffffff] to-[#f4f5f7] border shadow-md sm:shadow-[0_6px_14px_rgba(0,0,0,0.42)] overflow-hidden ${
+        className={`card-contain relative rounded-[9px] sm:rounded-[11px] bg-gradient-to-b from-white via-[#ffffff] to-[#f4f5f7] border shadow-md sm:shadow-[0_6px_14px_rgba(0,0,0,0.42)] overflow-hidden ${
           isRed ? 'text-[#d91628]' : 'text-[#12151c]'
         } ${
           isTrump

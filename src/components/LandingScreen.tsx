@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { ArrowRight, BookOpen, Play, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, BookOpen, Loader2, Play, Sparkles, Users } from 'lucide-react';
 import { PlayingCard } from './PlayingCard';
 import { HowToPlay } from './HowToPlay';
 import { AVATAR_OPTIONS, PlayerAvatar, normalizeAvatarId } from './PlayerAvatar';
+import { sound } from '../lib/audio';
 import type { Card } from '../../shared/types';
 
 const HERO_FAN: { card: Card; rotate: number; y: number; z: number }[] = [
@@ -13,12 +14,26 @@ const HERO_FAN: { card: Card; rotate: number; y: number; z: number }[] = [
   { card: { id: 'Q_diamonds', suit: 'diamonds', rank: 'Q', value: 12, isJoker: false }, rotate: 26, y: 26, z: 1 },
 ];
 
+interface RoomPreview {
+  exists: boolean;
+  roomCode: string;
+  phase: string;
+  humans: number;
+  maxHumans: number;
+  hostName: string | null;
+  isReturningPlayer: boolean;
+  canJoin: boolean;
+}
+
 interface LandingScreenProps {
   initialRoomCode: string;
+  playerId: string;
   playerName: string;
   playerAvatar: string;
+  notice?: string | null;
+  onClearNotice?: () => void;
   onSaveProfile: (name: string, avatar: string) => void;
-  onEnterRoom: (roomCode: string) => void;
+  onEnterRoom: (roomCode: string, mode: 'create' | 'join') => void;
 }
 
 function generateRoomCode(): string {
@@ -32,37 +47,99 @@ function generateRoomCode(): string {
 
 export const LandingScreen: React.FC<LandingScreenProps> = ({
   initialRoomCode,
+  playerId,
   playerName,
   playerAvatar,
+  notice,
+  onClearNotice,
   onSaveProfile,
   onEnterRoom,
 }) => {
   const [name, setName] = useState(playerName);
   const [avatar, setAvatar] = useState(() => normalizeAvatarId(playerAvatar));
   const [joinCode, setJoinCode] = useState(initialRoomCode);
+  const [inviteCode, setInviteCode] = useState(initialRoomCode);
+  const [invitePreview, setInvitePreview] = useState<RoomPreview | null>(null);
+  const [checkingJoin, setCheckingJoin] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [showHowTo, setShowHowTo] = useState(false);
 
+  // If user opened a friend's invite URL (?room=CODE), peek at room status for a clear Invite Join screen
+  useEffect(() => {
+    if (!inviteCode) {
+      setInvitePreview(null);
+      return;
+    }
+    let active = true;
+    fetch(`/api/room/${encodeURIComponent(inviteCode)}?playerId=${encodeURIComponent(playerId)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<RoomPreview>) : null))
+      .then((data) => {
+        if (active && data) setInvitePreview(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [inviteCode, playerId]);
+
   const commitProfile = () => {
+    sound.unlock();
     onSaveProfile(name.trim() || 'Player', avatar);
   };
 
   const handleCreate = () => {
+    setErr(null);
+    onClearNotice?.();
     commitProfile();
-    onEnterRoom(generateRoomCode());
+    onEnterRoom(generateRoomCode(), 'create');
   };
 
-  const handleJoin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanCode = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const joinRoomByCode = async (rawCode: string) => {
+    const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleanCode.length < 3) {
       setErr('Enter a valid table code');
       return;
     }
     setErr(null);
+    onClearNotice?.();
+    setCheckingJoin(true);
+
+    try {
+      const res = await fetch(
+        `/api/room/${encodeURIComponent(cleanCode)}?playerId=${encodeURIComponent(playerId)}`
+      );
+      if (res.ok) {
+        const info = (await res.json()) as RoomPreview;
+        if (!info.exists) {
+          setErr(`Table "${cleanCode}" not found. Check the code with your friend.`);
+          setCheckingJoin(false);
+          return;
+        }
+        if (!info.canJoin) {
+          setErr(
+            info.phase !== 'lobby'
+              ? `Match in "${cleanCode}" already started. Ask host to return to lobby.`
+              : `Table "${cleanCode}" is full (${info.humans}/6 players).`
+          );
+          setCheckingJoin(false);
+          return;
+        }
+      }
+    } catch {
+      // If preview fetch fails transiently, fall through to WebSocket validation
+    }
+
+    setCheckingJoin(false);
     commitProfile();
-    onEnterRoom(cleanCode);
+    onEnterRoom(cleanCode, 'join');
   };
+
+  const handleJoin = (e: React.FormEvent) => {
+    e.preventDefault();
+    void joinRoomByCode(joinCode);
+  };
+
+  const isInviteMode = Boolean(inviteCode);
 
   return (
     <div className="h-dvh w-full lounge-bg relative overflow-y-auto overflow-x-hidden flex items-start lg:items-center justify-center p-4 pb-8 sm:p-8">
@@ -105,7 +182,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
 
           {/* Embossed Gold Crest Title */}
           <div className="mt-2 sm:mt-4">
-            <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-[0.16em] bg-gradient-to-b from-amber-50 via-amber-300 to-amber-600 bg-clip-text text-transparent drop-shadow-[0_6px_22px_rgba(245,201,105,0.28)]">
+            <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-[0.16em] bg-gradient-to-b from-amber-50 via-amber-300 to-amber-600 bg-clip-text text-transparent">
               LORIS
             </h1>
             <div className="mt-1.5 sm:mt-2.5 flex items-center justify-center gap-2 text-[11px] sm:text-xs font-bold tracking-[0.16em] sm:tracking-[0.18em] uppercase text-emerald-200/85">
@@ -144,6 +221,39 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
         <div className="w-full max-w-[420px] mx-auto rounded-[30px] p-[4px] table-outer-rail">
           <div className="w-full rounded-[26px] p-[3px] table-leather-cushion">
             <div className="w-full rounded-[23px] bg-[#091511]/96 border border-amber-300/20 px-6 py-6">
+              {/* Invite Link Banner when opened via ?room=CODE */}
+              {isInviteMode && (
+                <div className="mb-4 px-3.5 py-2.5 rounded-2xl bg-emerald-950/75 border border-emerald-400/45 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Table Invite · {inviteCode}</span>
+                    </div>
+                    <div className="text-xs font-semibold text-stone-200 truncate mt-0.5">
+                      {invitePreview
+                        ? invitePreview.exists
+                          ? `${invitePreview.humans}/6 players${invitePreview.hostName ? ` · Host: ${invitePreview.hostName}` : ''}`
+                          : 'Table not found — check code'
+                        : 'Checking table…'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteCode('');
+                      setJoinCode('');
+                      setErr(null);
+                      const url = new URL(window.location.href);
+                      url.searchParams.delete('room');
+                      window.history.replaceState({}, '', url.toString());
+                    }}
+                    className="text-[10px] font-bold text-stone-400 hover:text-white px-2 py-1 rounded-lg bg-black/40 cursor-pointer shrink-0"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
               {/* Live Portrait Preview + Nickname */}
               <div className="flex items-center gap-3.5 mb-4">
                 <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-amber-300 shadow-[0_6px_18px_rgba(0,0,0,0.65)] shrink-0">
@@ -183,46 +293,90 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
                 ))}
               </div>
 
-              {/* Primary CTA: Create New Table */}
-              <button
-                type="button"
-                onClick={handleCreate}
-                className="w-full btn-gold-game py-3.5 px-5 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Create New Table</span>
-              </button>
-
-              <div className="flex items-center gap-3 my-4">
-                <div className="h-px flex-1 bg-amber-200/12" />
-                <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-stone-500 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-400/70" />
-                  Join Friend
-                </span>
-                <div className="h-px flex-1 bg-amber-200/12" />
-              </div>
-
-              {/* Join Existing Table */}
-              <form onSubmit={handleJoin} className="space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={8}
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="ROOM CODE"
-                    className="flex-1 rounded-xl bg-black/45 border border-white/14 px-3.5 py-2.5 text-sm font-extrabold tracking-[0.2em] uppercase text-amber-200 placeholder:text-stone-500 placeholder:tracking-normal placeholder:font-medium focus:outline-none focus:border-emerald-400/75"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600/28 hover:bg-emerald-600/45 border border-emerald-400/50 text-emerald-100 font-bold text-sm flex items-center gap-1 cursor-pointer transition-colors"
-                  >
-                    <span>Join</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+              {(err || notice) && (
+                <div className="mb-3.5 px-3 py-2 rounded-xl bg-rose-950/70 border border-rose-400/45 text-xs font-semibold text-rose-200">
+                  {err || notice}
                 </div>
-                {err && <p className="text-xs text-rose-400">{err}</p>}
-              </form>
+              )}
+
+              {isInviteMode ? (
+                <>
+                  {/* Primary CTA in Invite Mode: Join Friend's Table */}
+                  <button
+                    type="button"
+                    disabled={checkingJoin}
+                    onClick={() => void joinRoomByCode(inviteCode)}
+                    className="w-full btn-gold-game py-3.5 px-5 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {checkingJoin ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ArrowRight className="w-4 h-4" />
+                    )}
+                    <span>{checkingJoin ? 'Joining…' : `Join Table ${inviteCode}`}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCreate}
+                    className="w-full mt-2.5 py-2.5 px-4 rounded-xl bg-black/45 hover:bg-white/10 border border-white/15 text-stone-300 hover:text-white font-bold text-xs cursor-pointer transition-colors"
+                  >
+                    Or Create New Table
+                  </button>
+                </>
+              ) : (
+                <>
+                  {/* Primary CTA: Create New Table */}
+                  <button
+                    type="button"
+                    onClick={handleCreate}
+                    className="w-full btn-gold-game py-3.5 px-5 rounded-xl font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Create New Table</span>
+                  </button>
+
+                  <div className="flex items-center gap-3 my-4">
+                    <div className="h-px flex-1 bg-amber-200/12" />
+                    <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-stone-500 flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-amber-400/70" />
+                      Join Friend
+                    </span>
+                    <div className="h-px flex-1 bg-amber-200/12" />
+                  </div>
+
+                  {/* Join Existing Table */}
+                  <form onSubmit={handleJoin} className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={joinCode}
+                        onChange={(e) => {
+                          setErr(null);
+                          setJoinCode(e.target.value.toUpperCase());
+                        }}
+                        placeholder="ROOM CODE"
+                        className="flex-1 rounded-xl bg-black/45 border border-white/14 px-3.5 py-2.5 text-sm font-extrabold tracking-[0.2em] uppercase text-amber-200 placeholder:text-stone-500 placeholder:tracking-normal placeholder:font-medium focus:outline-none focus:border-emerald-400/75"
+                      />
+                      <button
+                        type="submit"
+                        disabled={checkingJoin}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600/28 hover:bg-emerald-600/45 border border-emerald-400/50 text-emerald-100 font-bold text-sm flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60"
+                      >
+                        {checkingJoin ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <>
+                            <span>Join</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
             </div>
           </div>
         </div>

@@ -126,79 +126,83 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
 
     const holdMs =
       state.settings.aiSpeed === 'fast'
-        ? 300
+        ? 200
         : state.settings.aiSpeed === 'relaxed'
-          ? 1550
-          : 880;
+          ? 620
+          : 340;
     const gatherMs =
       state.settings.aiSpeed === 'fast'
-        ? 170
+        ? 110
         : state.settings.aiSpeed === 'relaxed'
-          ? 240
-          : 220;
+          ? 180
+          : 140;
 
     let flyTimer: number | undefined;
     let catchTimer: number | undefined;
+    let rafId: number | undefined;
 
     const holdTimer = window.setTimeout(() => {
-      const arenaRect = arenaRef.current?.getBoundingClientRect();
-      const ax = arenaRect ? arenaRect.left + arenaRect.width / 2 : 0;
-      const ay = arenaRect ? arenaRect.top + arenaRect.height / 2 : 0;
-      const winnerRel = (trickWinnerSeat - anchorSeat + 6) % 6;
-      const targetRect = seatRefs.current[winnerRel]?.getBoundingClientRect();
-      const tx = targetRect ? targetRect.left + targetRect.width / 2 : 0;
-      const ty = targetRect ? targetRect.top + targetRect.height / 2 : 0;
+      rafId = window.requestAnimationFrame(() => {
+        const arenaRect = arenaRef.current?.getBoundingClientRect();
+        const ax = arenaRect ? arenaRect.left + arenaRect.width / 2 : 0;
+        const ay = arenaRect ? arenaRect.top + arenaRect.height / 2 : 0;
+        const winnerRel = (trickWinnerSeat - anchorSeat + 6) % 6;
+        const targetRect = seatRefs.current[winnerRel]?.getBoundingClientRect();
+        const tx = targetRect ? targetRect.left + targetRect.width / 2 : 0;
+        const ty = targetRect ? targetRect.top + targetRect.height / 2 : 0;
 
-      const gather: Record<number, { dx: number; dy: number; rot: number }> = {};
-      const fly: Record<number, { dx: number; dy: number; rot: number }> = {};
+        const gather: Record<number, { dx: number; dy: number; rot: number }> = {};
+        const fly: Record<number, { dx: number; dy: number; rot: number }> = {};
 
-      state.currentTrick.forEach((entry, idx) => {
-        const rel = (entry.seatIndex - anchorSeat + 6) % 6;
-        const cardRect = trickCardRefs.current[rel]?.getBoundingClientRect();
-        const stackRot = (idx - 2.5) * 3.2;
+        state.currentTrick.forEach((entry, idx) => {
+          const rel = (entry.seatIndex - anchorSeat + 6) % 6;
+          const cardRect = trickCardRefs.current[rel]?.getBoundingClientRect();
+          const stackRot = (idx - 2.5) * 3.2;
 
-        if (arenaRect && cardRect) {
-          const cx = cardRect.left + cardRect.width / 2;
-          const cy = cardRect.top + cardRect.height / 2;
-          gather[rel] = {
-            dx: Math.round(ax - cx),
-            dy: Math.round(ay - cy),
-            rot: stackRot,
-          };
-        } else {
-          gather[rel] = { dx: 0, dy: 0, rot: stackRot };
-        }
+          if (arenaRect && cardRect) {
+            const cx = cardRect.left + cardRect.width / 2;
+            const cy = cardRect.top + cardRect.height / 2;
+            gather[rel] = {
+              dx: Math.round(ax - cx),
+              dy: Math.round(ay - cy),
+              rot: stackRot,
+            };
+          } else {
+            gather[rel] = { dx: 0, dy: 0, rot: stackRot };
+          }
 
-        if (targetRect && cardRect) {
-          const cx = cardRect.left + cardRect.width / 2;
-          const cy = cardRect.top + cardRect.height / 2;
-          fly[rel] = {
-            dx: Math.round(tx - cx),
-            dy: Math.round(ty - cy),
-            rot: stackRot * 0.4,
-          };
-        } else {
-          fly[rel] = {
-            dx: SWEEP_FALLBACK[winnerRel].dx,
-            dy: SWEEP_FALLBACK[winnerRel].dy,
-            rot: 0,
-          };
-        }
+          if (targetRect && cardRect) {
+            const cx = cardRect.left + cardRect.width / 2;
+            const cy = cardRect.top + cardRect.height / 2;
+            fly[rel] = {
+              dx: Math.round(tx - cx),
+              dy: Math.round(ty - cy),
+              rot: stackRot * 0.4,
+            };
+          } else {
+            fly[rel] = {
+              dx: SWEEP_FALLBACK[winnerRel].dx,
+              dy: SWEEP_FALLBACK[winnerRel].dy,
+              rot: 0,
+            };
+          }
+        });
+
+        setSweepState({ stage: 'gather', gather, fly });
+
+        flyTimer = window.setTimeout(() => {
+          setSweepState((prev) => (prev ? { ...prev, stage: 'fly' } : null));
+        }, gatherMs);
+
+        catchTimer = window.setTimeout(() => {
+          setWinnerCatching(true);
+        }, gatherMs + 220);
       });
-
-      setSweepState({ stage: 'gather', gather, fly });
-
-      flyTimer = window.setTimeout(() => {
-        setSweepState((prev) => (prev ? { ...prev, stage: 'fly' } : null));
-      }, gatherMs);
-
-      catchTimer = window.setTimeout(() => {
-        setWinnerCatching(true);
-      }, gatherMs + 340);
     }, holdMs);
 
     return () => {
       window.clearTimeout(holdTimer);
+      if (rafId !== undefined) window.cancelAnimationFrame(rafId);
       if (flyTimer !== undefined) window.clearTimeout(flyTimer);
       if (catchTimer !== undefined) window.clearTimeout(catchTimer);
     };
@@ -446,9 +450,9 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
                           return (
                             <span
                               key={i}
-                              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-all ${
+                              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-transform duration-150 ${
                                 won
-                                  ? 'bg-emerald-400 shadow-[0_0_6px_#34d399] scale-110'
+                                  ? 'bg-emerald-400 sm:shadow-[0_0_6px_#34d399] scale-110'
                                   : callingTeam === 'A'
                                     ? 'bg-amber-300/25 border border-amber-300/55'
                                     : 'bg-white/10 border border-white/20'
@@ -575,9 +579,9 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
                           return (
                             <span
                               key={i}
-                              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-all ${
+                              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full transition-transform duration-150 ${
                                 won
-                                  ? 'bg-rose-400 shadow-[0_0_6px_#fb7185] scale-110'
+                                  ? 'bg-rose-400 sm:shadow-[0_0_6px_#fb7185] scale-110'
                                   : callingTeam === 'B'
                                     ? 'bg-amber-300/25 border border-amber-300/55'
                                     : 'bg-white/10 border border-white/20'
@@ -632,13 +636,13 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
                   {/* Active Tug-of-War Fill from Center 0 */}
                   {state.scoreA > 0 && (
                     <div
-                      className="absolute top-0 bottom-0 right-1/2 rounded-l-full bg-gradient-to-l from-emerald-500 to-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.55)] transition-all duration-300"
+                      className="absolute top-0 bottom-0 right-1/2 rounded-l-full bg-gradient-to-l from-emerald-500 to-emerald-300 sm:shadow-[0_0_10px_rgba(52,211,153,0.55)] transition-[width] duration-250"
                       style={{ width: `${fillWidthPct}%` }}
                     />
                   )}
                   {state.scoreB > 0 && (
                     <div
-                      className="absolute top-0 bottom-0 left-1/2 rounded-r-full bg-gradient-to-r from-rose-500 to-rose-300 shadow-[0_0_10px_rgba(251,113,133,0.55)] transition-all duration-300"
+                      className="absolute top-0 bottom-0 left-1/2 rounded-r-full bg-gradient-to-r from-rose-500 to-rose-300 sm:shadow-[0_0_10px_rgba(251,113,133,0.55)] transition-[width] duration-250"
                       style={{ width: `${fillWidthPct}%` }}
                     />
                   )}
@@ -1506,7 +1510,7 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
                       ref={(el) => {
                         seatRefs.current[rel] = el;
                       }}
-                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[2.5px] relative transition-shadow duration-200 ${
+                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-full border-[2.5px] relative ${
                         isTrickWinner && winnerCatching ? 'winner-catch' : ''
                       } ${
                         isActive || isTrickWinner
@@ -1720,6 +1724,7 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
                   disabled={!playable || pendingPlayId !== null}
                   onClick={() => {
                     if (!playable || pendingPlayId !== null) return;
+                    sound.unlock();
                     setPendingPlayId(card.id);
                     onSend({ type: 'play_card', cardId: card.id });
                   }}
@@ -1749,7 +1754,7 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
 
         {/* Table Chat Drawer */}
         {showChat && (
-          <aside className="absolute top-2 right-4 bottom-40 w-[min(280px,88vw)] z-40 bg-[#0b1511]/95 border border-amber-300/30 rounded-2xl shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden">
+          <aside className="absolute top-2 right-4 bottom-40 w-[min(280px,88vw)] z-40 bg-[#0b1511]/97 border border-amber-300/30 rounded-2xl shadow-2xl sm:backdrop-blur-md flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/10">
               <span className="text-xs font-bold text-amber-200">Table Chat</span>
               <button
@@ -1823,7 +1828,7 @@ export const GameTable: React.FC<GameTableProps> = ({ state, playerId, onSend, o
       {showLastTrick && state.lastTrick && (
         <div
           onClick={() => setShowLastTrick(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/80 sm:backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

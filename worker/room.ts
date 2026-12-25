@@ -48,6 +48,7 @@ interface SeatInternal {
   isBot: boolean;
   playerId: string | null;
   connected: boolean;
+  disconnectedAt?: number | null;
   botTakeover: boolean;
   speech: SpeechBubble | null;
 }
@@ -72,6 +73,7 @@ interface PendingAction {
 
 interface RoomInternalState {
   roomCode: string;
+  created?: boolean;
   version: number;
   phase: GamePhase;
   hostPlayerId: string | null;
@@ -137,6 +139,7 @@ function makeDefaultSeats(): SeatInternal[] {
 function createInitialRoom(roomCode: string): RoomInternalState {
   return {
     roomCode,
+    created: false,
     version: 1,
     phase: 'lobby',
     hostPlayerId: null,
@@ -247,16 +250,15 @@ export class LorisRoom extends DurableObject {
 
   private getAiDelay(multiplier = 1): number {
     const speed = this.room?.settings.aiSpeed ?? 'normal';
-    const base = speed === 'fast' ? 300 : speed === 'relaxed' ? 950 : 520;
+    const base = speed === 'fast' ? 220 : speed === 'relaxed' ? 620 : 360;
     return Math.round(base * multiplier);
   }
 
-  private async scheduleAction(
+  private setPendingAction(
     kind: PendingAction['kind'],
-    delayMs: number,
     plannedBid?: 'pass' | number,
     plannedDouble?: boolean
-  ): Promise<void> {
+  ): void {
     if (!this.room) return;
     this.room.version++;
     this.room.pendingAction = {
@@ -265,8 +267,55 @@ export class LorisRoom extends DurableObject {
       plannedBid,
       plannedDouble,
     };
+  }
+
+  /** Broadcast FIRST (0ms perceived latency), then persist ONCE and schedule alarm if needed. */
+  private async flushState(alarmDelayMs: number | null = null): Promise<void> {
+    this.broadcastState();
     await this.saveRoom();
-    await this.ctx.storage.setAlarm(Date.now() + delayMs);
+    if (alarmDelayMs !== null) {
+      await this.ctx.storage.setAlarm(Date.now() + Math.max(40, Math.round(alarmDelayMs)));
+    }
+  }
+
+  private resetSeatToBot(seat: SeatInternal): void {
+    const bot = BOT_PROFILES[seat.seatIndex];
+    seat.name = bot.name;
+    seat.avatar = bot.avatar;
+    seat.isBot = true;
+    seat.playerId = null;
+    seat.connected = true;
+    seat.disconnectedAt = null;
+    seat.botTakeover = false;
+  }
+
+  private pruneStaleLobbySeats(room: RoomInternalState, maxIdleMs = 120_000): boolean {
+    if (room.phase !== 'lobby') return false;
+    const now = Date.now();
+    let changed = false;
+    for (const seat of room.seats) {
+      if (
+        !seat.isBot &&
+        !seat.connected &&
+        seat.disconnectedAt &&
+        now - seat.disconnectedAt > maxIdleMs
+      ) {
+        const wasHost = seat.playerId === room.hostPlayerId;
+        this.resetSeatToBot(seat);
+        changed = true;
+        if (wasHost) {
+          const nextHost =
+            room.seats.find((s) => !s.isBot && s.connected && s.playerId) ??
+            room.seats.find((s) => !s.isBot && s.playerId);
+          room.hostPlayerId = nextHost?.playerId ?? null;
+        }
+      }
+    }
+    if (changed && !room.seats.some((s) => !s.isBot)) {
+      room.created = false;
+      room.hostPlayerId = null;
+    }
+    return changed;
   }
 
   private isSeatControlledByAi(seat: SeatInternal): boolean {
@@ -296,16 +345,34 @@ export class LorisRoom extends DurableObject {
       .slice(0, 8);
 
     const room = await this.loadRoom(roomCode);
+    if (this.pruneStaleLobbySeats(room)) {
+      await this.saveRoom();
+    }
     if (room.roomCode !== roomCode && room.phase === 'lobby' && !room.hostPlayerId) {
       room.roomCode = roomCode;
       await this.saveRoom();
     }
 
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      const playerIdParam = url.searchParams.get('playerId')?.trim() || '';
+      const activeHumans = room.seats.filter((s) => !s.isBot);
+      const isReturningPlayer =
+        Boolean(playerIdParam) && activeHumans.some((s) => s.playerId === playerIdParam);
+      const hostSeat = activeHumans.find((s) => s.playerId === room.hostPlayerId);
+      const exists =
+        Boolean(room.created) || activeHumans.length > 0 || room.phase !== 'lobby';
+      const canJoin =
+        exists &&
+        (isReturningPlayer || (room.phase === 'lobby' && activeHumans.length < 6));
       return Response.json({
+        exists,
         roomCode: room.roomCode,
         phase: room.phase,
-        humans: room.seats.filter((s) => !s.isBot).length,
+        humans: activeHumans.length,
+        maxHumans: 6,
+        hostName: hostSeat?.name ?? null,
+        isReturningPlayer,
+        canJoin,
       });
     }
 
@@ -341,6 +408,12 @@ export class LorisRoom extends DurableObject {
       switch (msg.type) {
         case 'join':
           await this.handleJoin(ws, room, msg);
+          break;
+        case 'leave_room':
+          await this.handleLeaveRoom(ws, room, att);
+          break;
+        case 'kick_player':
+          await this.handleKickPlayer(ws, room, att, msg.seatIndex);
           break;
         case 'switch_seat':
           await this.handleSwitchSeat(ws, room, att, msg.targetSeat);
@@ -426,27 +499,79 @@ export class LorisRoom extends DurableObject {
     if (!stillConnected) {
       const seat = room.seats.find((s) => s.playerId === att.playerId);
       if (seat) {
-        if (room.phase === 'lobby') {
-          // Free seat back to bot if they leave during lobby
-          const bot = BOT_PROFILES[seat.seatIndex];
-          seat.name = bot.name;
-          seat.avatar = bot.avatar;
-          seat.isBot = true;
-          seat.playerId = null;
-          seat.connected = true;
-          seat.botTakeover = false;
-
-          if (room.hostPlayerId === att.playerId) {
-            const nextHost = room.seats.find((s) => !s.isBot && s.connected && s.playerId);
-            room.hostPlayerId = nextHost?.playerId ?? null;
-          }
-        } else {
-          seat.connected = false;
-        }
-        await this.saveRoom();
-        this.broadcastState();
+        // Keep seat + host reserved during mobile tab switches (e.g. sharing code on WhatsApp)!
+        seat.connected = false;
+        seat.disconnectedAt = Date.now();
+        await this.flushState();
       }
     }
+  }
+
+  private async handleLeaveRoom(
+    ws: WebSocket,
+    room: RoomInternalState,
+    att: WsAttachment
+  ): Promise<void> {
+    if (!att.playerId) return;
+    const seat = room.seats.find((s) => s.playerId === att.playerId);
+    if (!seat) return;
+
+    if (room.phase === 'lobby') {
+      const wasHost = room.hostPlayerId === att.playerId;
+      this.resetSeatToBot(seat);
+      if (wasHost) {
+        const nextHost =
+          room.seats.find((s) => !s.isBot && s.connected && s.playerId) ??
+          room.seats.find((s) => !s.isBot && s.playerId);
+        room.hostPlayerId = nextHost?.playerId ?? null;
+      }
+      if (!room.seats.some((s) => !s.isBot)) {
+        room.created = false;
+        room.hostPlayerId = null;
+      }
+      ws.serializeAttachment({ playerId: null, seatIndex: null } satisfies WsAttachment);
+      await this.flushState();
+      return;
+    }
+
+    // Leaving mid-match: hand seat over to AI immediately so other players aren't blocked
+    seat.connected = false;
+    seat.disconnectedAt = Date.now();
+    seat.botTakeover = true;
+    ws.serializeAttachment({ playerId: null, seatIndex: null } satisfies WsAttachment);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
+  }
+
+  private async handleKickPlayer(
+    ws: WebSocket,
+    room: RoomInternalState,
+    att: WsAttachment,
+    seatIndex: number
+  ): Promise<void> {
+    if (room.phase !== 'lobby') return;
+    if (att.playerId !== room.hostPlayerId) {
+      this.sendTo(ws, { type: 'error', message: 'Only the host can remove players.' });
+      return;
+    }
+    const target = room.seats[seatIndex];
+    if (!target || target.isBot || target.playerId === room.hostPlayerId) return;
+    const kickedId = target.playerId;
+    this.resetSeatToBot(target);
+
+    for (const sock of this.ctx.getWebSockets()) {
+      const sAtt = sock.deserializeAttachment() as WsAttachment | null;
+      if (sAtt?.playerId === kickedId) {
+        this.sendTo(sock, { type: 'error', message: 'Removed from table by host.' });
+        sock.serializeAttachment({ playerId: null, seatIndex: null } satisfies WsAttachment);
+        try {
+          sock.close(4001, 'Kicked by host');
+        } catch {
+          // ignore
+        }
+      }
+    }
+    await this.flushState();
   }
 
   // ---------- Handlers ----------
@@ -464,24 +589,63 @@ export class LorisRoom extends DurableObject {
       return;
     }
 
-    // 1. Check if already seated (reconnect)
-    let seat = room.seats.find((s) => s.playerId === playerId);
+    this.pruneStaleLobbySeats(room);
+
+    // 1. Check if already seated (reconnect / return from WhatsApp)
+    let seat = room.seats.find((s) => !s.isBot && s.playerId === playerId);
     if (seat) {
       seat.name = name;
       seat.avatar = avatar;
       seat.connected = true;
+      seat.disconnectedAt = null;
       seat.botTakeover = false;
+      room.created = true;
     } else {
-      // 2. Assign first open bot seat (preferring Team A/B balance -> Seat 0, 1, 2, 3, 4, 5)
-      seat = room.seats.find((s) => s.isBot);
-      if (seat) {
-        seat.name = name;
-        seat.avatar = avatar;
-        seat.isBot = false;
-        seat.playerId = playerId;
-        seat.connected = true;
-        seat.botTakeover = false;
+      const hasExistingHumans = room.seats.some((s) => !s.isBot);
+      const roomExists = Boolean(room.created) || hasExistingHumans || room.phase !== 'lobby';
+
+      if (!roomExists && !msg.create) {
+        this.sendTo(ws, {
+          type: 'error',
+          message: `Room ${room.roomCode} not found. Check the code or create a new table.`,
+        });
+        return;
       }
+
+      if (room.phase !== 'lobby') {
+        this.sendTo(ws, {
+          type: 'error',
+          message: 'Match already in progress. Ask the host to return to the lobby.',
+        });
+        return;
+      }
+
+      // 2. Assign first open bot seat (0=A, 1=B, 2=A, 3=B, 4=A, 5=B)
+      seat = room.seats.find((s) => s.isBot);
+      if (!seat) {
+        // Reclaim a disconnected lobby seat older than 20s if table is otherwise full
+        const stale = room.seats.find(
+          (s) => !s.isBot && !s.connected && s.disconnectedAt && Date.now() - s.disconnectedAt > 20_000
+        );
+        if (stale) {
+          this.resetSeatToBot(stale);
+          seat = stale;
+        }
+      }
+
+      if (!seat) {
+        this.sendTo(ws, { type: 'error', message: 'This table is full (6/6 players).' });
+        return;
+      }
+
+      seat.name = name;
+      seat.avatar = avatar;
+      seat.isBot = false;
+      seat.playerId = playerId;
+      seat.connected = true;
+      seat.disconnectedAt = null;
+      seat.botTakeover = false;
+      room.created = true;
     }
 
     // Assign host if none or previous host gone
@@ -497,8 +661,7 @@ export class LorisRoom extends DurableObject {
       seatIndex: seat ? seat.seatIndex : null,
     } satisfies WsAttachment);
 
-    await this.saveRoom();
-    this.broadcastState();
+    await this.flushState();
   }
 
   private async handleSwitchSeat(
@@ -579,6 +742,12 @@ export class LorisRoom extends DurableObject {
       this.sendTo(ws, { type: 'error', message: 'Only the host can start the match.' });
       return;
     }
+    // Revert any disconnected lobby guests back to AI bots so the match never stalls
+    for (const s of room.seats) {
+      if (!s.isBot && !s.connected && s.playerId !== room.hostPlayerId) {
+        this.resetSeatToBot(s);
+      }
+    }
     room.roundNumber = 1;
     room.scoreA = 0;
     room.scoreB = 0;
@@ -647,9 +816,8 @@ export class LorisRoom extends DurableObject {
     const seat = room.seats[seatIndex];
     if (!seat || seat.isBot) return;
     seat.botTakeover = !seat.botTakeover;
-    await this.saveRoom();
-    this.broadcastState();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async handleNextRound(
@@ -764,9 +932,8 @@ export class LorisRoom extends DurableObject {
     room.partnerTrumpDeck = [];
     this.setSpeech(att.seatIndex, '7th Card Trump!', true);
     room.banner = '7th Card Trump — waiting for a teammate to offer their hand…';
-    await this.saveRoom();
-    this.broadcastState();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async handleOfferPartnerHand(
@@ -967,8 +1134,7 @@ export class LorisRoom extends DurableObject {
       room.hands = [[], [], [], [], [], []];
       room.phase = 'penalty_deal';
       room.banner = `${dealerSeatObj.name} must shuffle & deal (Penalty Deal)`;
-      await this.saveRoom();
-      this.broadcastState();
+      await this.flushState();
       return;
     }
 
@@ -996,10 +1162,9 @@ export class LorisRoom extends DurableObject {
       this.setSpeech(room.dealerSeat, 'Penalty Deal 🃏', false);
     }
 
-    await this.saveRoom();
     this.broadcastSfx('shuffle');
-    this.broadcastState();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async applyPartnerOffer(room: RoomInternalState, partnerSeat: number): Promise<void> {
@@ -1019,8 +1184,8 @@ export class LorisRoom extends DurableObject {
     this.setSpeech(shufflerSeat, 'Shuffling…', false);
     room.banner = `${room.seats[shufflerSeat].name} shuffling ${room.seats[partnerSeat].name}'s 8 cards…`;
     this.broadcastSfx('shuffle');
-    await this.scheduleAction('partner_shuffle_done', this.getAiDelay(1.45));
-    this.broadcastState();
+    this.setPendingAction('partner_shuffle_done');
+    await this.flushState(this.getAiDelay(1.6));
   }
 
   private async applyPartnerPick(room: RoomInternalState, index: number): Promise<void> {
@@ -1046,8 +1211,8 @@ export class LorisRoom extends DurableObject {
     this.broadcastSfx(check.valid ? 'joker' : 'pass');
 
     if (check.valid) {
-      await this.scheduleAction('resolve_partner_trump', Math.max(2400, this.getAiDelay(3.6)));
-      this.broadcastState();
+      this.setPendingAction('resolve_partner_trump');
+      await this.flushState(Math.max(1600, this.getAiDelay(4.5)));
       return;
     }
 
@@ -1059,11 +1224,10 @@ export class LorisRoom extends DurableObject {
       room.seats.some((s) => s.playerId === room.hostPlayerId && s.connected);
 
     if (hasHumanToConfirm) {
-      await this.saveRoom();
-      this.broadcastState();
+      await this.flushState();
     } else {
-      await this.scheduleAction('resolve_partner_trump', 4000);
-      this.broadcastState();
+      this.setPendingAction('resolve_partner_trump');
+      await this.flushState(3200);
     }
   }
 
@@ -1088,8 +1252,7 @@ export class LorisRoom extends DurableObject {
       await this.startRound(room);
       if ((room.phase as GamePhase) === 'bidding') {
         this.setSpeech(room.dealerSeat, 'New deal!', false);
-        await this.saveRoom();
-        this.broadcastState();
+        await this.flushState();
       }
     }
   }
@@ -1123,15 +1286,10 @@ export class LorisRoom extends DurableObject {
 
     if (room.bidCursor >= 6 || room.highBid === 8) {
       room.phase = 'trump';
-      this.broadcastState();
-      await this.saveRoom();
-      await this.maybeTriggerAiTurn(room);
-      return;
     }
 
-    this.broadcastState();
-    await this.saveRoom();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async applyTrump(room: RoomInternalState, suit: TrumpChoice): Promise<void> {
@@ -1168,9 +1326,8 @@ export class LorisRoom extends DurableObject {
     }
 
     this.broadcastSfx('bid');
-    this.broadcastState();
-    await this.saveRoom();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async applyPlayCard(
@@ -1217,16 +1374,20 @@ export class LorisRoom extends DurableObject {
       room.banner = `${room.seats[winner.seatIndex].name} won Trick ${room.trickNumber}`;
 
       this.broadcastSfx(winTeam === 'A' ? 'trick_win_a' : 'trick_win_b');
-      await this.scheduleAction('clear_trick', this.getAiDelay(3.2));
-      this.broadcastState();
+      this.setPendingAction('clear_trick');
+      const trickPauseMs =
+        room.settings.aiSpeed === 'fast'
+          ? 640
+          : room.settings.aiSpeed === 'relaxed'
+            ? 1420
+            : 920;
+      await this.flushState(trickPauseMs);
       return;
     }
 
     room.currentTurn = nextSeat(seatIndex, room.settings.direction);
-    // Broadcast immediately before SQLite disk flush for instant sub-20ms tap feel on mobile!
-    this.broadcastState();
-    await this.saveRoom();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async applyDoubleDecision(
@@ -1263,9 +1424,8 @@ export class LorisRoom extends DurableObject {
       }
     }
 
-    this.broadcastState();
-    await this.saveRoom();
-    await this.maybeTriggerAiTurn(room);
+    const alarmMs = this.prepareNextAiAction(room);
+    await this.flushState(alarmMs);
   }
 
   private async applyFullSweepDecision(
@@ -1284,9 +1444,8 @@ export class LorisRoom extends DurableObject {
       room.currentTurn = room.lastTrickWinnerSeat ?? bidderSeat;
       room.phase = 'playing';
       this.broadcastSfx('joker');
-      await this.saveRoom();
-      this.broadcastState();
-      await this.maybeTriggerAiTurn(room);
+      const alarmMs = this.prepareNextAiAction(room);
+      await this.flushState(alarmMs);
       return;
     }
 
@@ -1315,16 +1474,17 @@ export class LorisRoom extends DurableObject {
     room.phase = result.matchWinner ? 'match_over' : 'round_over';
 
     this.broadcastSfx(result.deltaA >= result.deltaB ? 'fanfare_a' : 'fanfare_b');
-    await this.saveRoom();
-    this.broadcastState();
+    await this.flushState();
   }
 
-  private async maybeTriggerAiTurn(room: RoomInternalState): Promise<void> {
+  /** Prepares the next AI alarm in memory (zero extra SQLite writes) and returns delayMs or null. */
+  private prepareNextAiAction(room: RoomInternalState): number | null {
     if (room.phase === 'penalty_deal') {
       if (this.isSeatControlledByAi(room.seats[room.dealerSeat])) {
-        await this.scheduleAction('ai_penalty_deal', this.getAiDelay(1.2));
+        this.setPendingAction('ai_penalty_deal');
+        return this.getAiDelay(1.3);
       }
-      return;
+      return null;
     }
     if (room.phase === 'partner_trump' && room.partnerTrump) {
       const pt = room.partnerTrump;
@@ -1332,11 +1492,14 @@ export class LorisRoom extends DurableObject {
         pt.stage === 'offer' &&
         pt.eligiblePartners.every((s) => this.isSeatControlledByAi(room.seats[s]))
       ) {
-        await this.scheduleAction('ai_partner_offer', this.getAiDelay(1.3));
-      } else if (pt.stage === 'pick' && this.isSeatControlledByAi(room.seats[pt.callerSeat])) {
-        await this.scheduleAction('ai_partner_pick', this.getAiDelay(1.6));
+        this.setPendingAction('ai_partner_offer');
+        return this.getAiDelay(1.4);
       }
-      return;
+      if (pt.stage === 'pick' && this.isSeatControlledByAi(room.seats[pt.callerSeat])) {
+        this.setPendingAction('ai_partner_pick');
+        return this.getAiDelay(1.6);
+      }
+      return null;
     }
     if (room.phase === 'bidding') {
       const activeSeat = room.bidOrder[room.bidCursor];
@@ -1348,23 +1511,22 @@ export class LorisRoom extends DurableObject {
           highBidderSeat: room.highBidderSeat,
           isLastBidder: room.bidCursor === 5,
         });
-        // Human-like natural bidding rhythm:
-        // - Weak hand / Pass: quicker decision (~1.1s–1.6s on Normal)
-        // - Active Call (4–8): thoughtful pause (~2.1s–3.1s on Normal, longer for higher calls)
-        // - Opening deal beat: extra ~850ms on first bidder so players can read their 8 cards
-        const jitter = Math.random() * 0.65;
+        // Crisp, natural bidding rhythm (no sluggish 3s stalls):
+        // - Quick pass: ~0.42s–0.68s on Normal
+        // - Active call (4–8): ~0.72s–1.10s on Normal (+320ms opening beat on first bidder)
         const bidMult =
           planned === 'pass'
-            ? 1.55 + jitter
-            : 2.95 + (planned >= 6 ? 0.55 : 0) + jitter * 1.2;
-        const firstDealExtra = room.bidCursor === 0 ? 850 : 0;
-        await this.scheduleAction('ai_bid', this.getAiDelay(bidMult) + firstDealExtra, planned);
+            ? 1.15 + Math.random() * 0.72
+            : 2.0 + (planned >= 6 ? 0.25 : 0) + Math.random() * 0.85;
+        const firstDealExtra = room.bidCursor === 0 ? 320 : 0;
+        this.setPendingAction('ai_bid', planned);
+        return this.getAiDelay(bidMult) + firstDealExtra;
       }
     } else if (room.phase === 'trump') {
       const bidder = room.highBidderSeat;
       if (bidder !== null && this.isSeatControlledByAi(room.seats[bidder])) {
-        const trumpMult = 2.4 + Math.random() * 0.7;
-        await this.scheduleAction('ai_trump', this.getAiDelay(trumpMult));
+        this.setPendingAction('ai_trump');
+        return this.getAiDelay(1.7 + Math.random() * 0.8);
       }
     } else if (room.phase === 'double_call') {
       const activeSeat = room.doubleOrder[room.doubleCursor];
@@ -1374,19 +1536,16 @@ export class LorisRoom extends DurableObject {
           trumpSuit: room.trumpSuit ?? 'spades',
           highBid: room.highBid ?? 4,
         });
-        const mult = plannedDouble ? 1.85 + Math.random() * 0.55 : 1.1 + Math.random() * 0.5;
-        const firstExtra = room.doubleCursor === 0 ? 450 : 0;
-        await this.scheduleAction(
-          'ai_double',
-          this.getAiDelay(mult) + firstExtra,
-          undefined,
-          plannedDouble
-        );
+        const mult = plannedDouble ? 1.6 + Math.random() * 0.65 : 0.88 + Math.random() * 0.5;
+        const firstExtra = room.doubleCursor === 0 ? 180 : 0;
+        this.setPendingAction('ai_double', undefined, plannedDouble);
+        return this.getAiDelay(mult) + firstExtra;
       }
     } else if (room.phase === 'full_call') {
       const bidder = room.highBidderSeat;
       if (bidder !== null && this.isSeatControlledByAi(room.seats[bidder])) {
-        await this.scheduleAction('ai_full_call', this.getAiDelay(2.1));
+        this.setPendingAction('ai_full_call');
+        return this.getAiDelay(1.8);
       }
     } else if (room.phase === 'playing') {
       const seat = room.seats[room.currentTurn];
@@ -1409,24 +1568,24 @@ export class LorisRoom extends DurableObject {
           !hand.some((c) => !c.isJoker && c.suit === leadCard.suit);
         const hasJokerOption = legal.some((c) => c.isJoker);
 
-        // Natural human-like card-play rhythm with randomness (scales with aiSpeed):
-        // - Single forced legal card: brisk (~0.9s–1.3s on Normal)
-        // - Leading a trick or tough void/Joker decision: thoughtful (~1.6s–3.0s on Normal)
-        // - Normal multi-card follow: varied human pace (~1.3s–2.4s on Normal)
+        // Lively, realistic card-play cadence with subtle human variation:
+        // - Single legal card: snappy (~0.28s–0.42s on Normal)
+        // - Standard follow: fluid (~0.46s–0.76s on Normal)
+        // - Lead / void / Joker: slight beat (~0.62s–0.98s on Normal)
         let mult: number;
         if (legal.length <= 1) {
-          mult = 1.25 + Math.random() * 0.65;
-        } else if (isLeading) {
-          mult = 2.35 + Math.random() * 1.7;
-        } else if (isVoidDecision || hasJokerOption) {
-          mult = 2.5 + Math.random() * 1.95;
+          mult = 0.78 + Math.random() * 0.4;
+        } else if (isLeading || isVoidDecision || hasJokerOption) {
+          mult = 1.72 + Math.random() * 1.0;
         } else {
-          mult = 1.85 + Math.random() * 1.65;
+          mult = 1.28 + Math.random() * 0.84;
         }
-        const openingExtra = isOpeningLead ? 450 : 0;
-        await this.scheduleAction('ai_play', this.getAiDelay(mult) + openingExtra);
+        const openingExtra = isOpeningLead ? 200 : 0;
+        this.setPendingAction('ai_play');
+        return this.getAiDelay(mult) + openingExtra;
       }
     }
+    return null;
   }
 
   // ---------- Durable Object Alarm (AI & Trick Clear Timer) ----------
@@ -1470,9 +1629,8 @@ export class LorisRoom extends DurableObject {
       room.partnerTrump = { ...pt, stage: 'pick' };
       const partnerName = pt.partnerSeat !== null ? room.seats[pt.partnerSeat].name : 'teammate';
       room.banner = `${room.seats[pt.callerSeat].name}: pick 1 of ${partnerName}'s 8 face-down cards`;
-      await this.saveRoom();
-      this.broadcastState();
-      await this.maybeTriggerAiTurn(room);
+      const alarmMs = this.prepareNextAiAction(room);
+      await this.flushState(alarmMs);
       return;
     }
 
@@ -1564,9 +1722,8 @@ export class LorisRoom extends DurableObject {
       if (!room.fullSweepCalled && room.trickNumber === 6 && callingTricks === 6 && defendingTricks === 0) {
         room.phase = 'full_call';
         room.banner = `6–0! Full Sweep (±16) decision…`;
-        await this.saveRoom();
-        this.broadcastState();
-        await this.maybeTriggerAiTurn(room);
+        const alarmMs = this.prepareNextAiAction(room);
+        await this.flushState(alarmMs);
         return;
       }
 
@@ -1585,9 +1742,8 @@ export class LorisRoom extends DurableObject {
       room.trickNumber++;
       room.currentTurn = winnerSeat;
       room.phase = 'playing';
-      await this.saveRoom();
-      this.broadcastState();
-      await this.maybeTriggerAiTurn(room);
+      const alarmMs = this.prepareNextAiAction(room);
+      await this.flushState(alarmMs);
     }
   }
 
